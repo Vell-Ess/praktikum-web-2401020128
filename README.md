@@ -83,3 +83,30 @@ Pencarian dapat dilakukan berdasarkan:
 - Barcode.
 
 Filter menu dapat dilakukan berdasarkan kategori makanan atau minuman.
+
+## Panduan Pengujian
+
+Pengujian aplikasi dilakukan untuk memastikan setiap fitur berjalan sesuai kebutuhan.
+
+Skenario pengujian meliputi:
+
+1. Menampilkan seluruh data menu.
+2. Menambahkan data menu yang valid.
+3. Menguji validasi input kosong atau tidak sesuai.
+4. Menguji penolakan kode menu atau barcode duplikat.
+5. Memperbarui data menu.
+6. Menguji perubahan data yang memiliki konflik.
+7. Menghapus data menu.
+8. Melakukan pencarian berdasarkan kode, nama, dan barcode.
+9. Melakukan filter berdasarkan kategori.
+10. Menguji penanganan kesalahan koneksi database.
+
+## Keamanan Aplikasi
+
+Aplikasi menerapkan beberapa mekanisme keamanan:
+
+- Validasi input pada proses pengolahan data.
+- CSRF protection pada formulir.
+- PDO prepared statement untuk query database.
+- Penanganan kesalahan menggunakan try-catch.
+- File `.env` tidak disertakan dalam repository.

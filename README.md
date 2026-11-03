@@ -58,3 +58,28 @@ File SQL: `database/menu_kantin.sql`
 7. Import file SQL.
 8. Jalankan `php artisan serve`.
 9. Buka `http://127.0.0.1:8000/menu`.
+
+## Struktur Database
+
+Aplikasi menggunakan dua tabel utama:
+
+1. `kategori_menu`: menyimpan kategori makanan dan minuman.
+2. `menu`: menyimpan informasi menu, kode, barcode, harga, dan kategori.
+
+Relasi kedua tabel menggunakan konsep one-to-many.
+
+## Aturan Status Harga
+
+Status harga ditentukan berdasarkan nilai harga menu:
+
+- Premium: harga Rp20.000 atau lebih.
+- Reguler: harga di bawah Rp20.000.
+
+## Fitur Pencarian dan Filter
+
+Pencarian dapat dilakukan berdasarkan:
+- Kode menu.
+- Nama menu.
+- Barcode.
+
+Filter menu dapat dilakukan berdasarkan kategori makanan atau minuman.

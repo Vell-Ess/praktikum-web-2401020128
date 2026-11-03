@@ -2,264 +2,416 @@
 <?php
 
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Validator;
 
+if (!function_exists('statusHarga')) {
+    function statusHarga($harga)
+    {
+        if ($harga >= 20000) {
+            return 'Premium';
+        }
 
+        return 'Reguler';
+    }
+}
 
-Route::get('/mahasiswa', function (Request $request) {
+// READ: Menampilkan menu, pencarian, dan filter kategori.
+Route::get('/menu', function (Request $request) {
     try {
-        $pdo = DB::connection()->getPdo();
+        $pdo = app('db')->connection()->getPdo();
 
-        // Mengambil input pencarian dan filter
-        $kataKunci = trim((string) $request->query('search', ''));
+        $keyword = trim($request->query('q', ''));
+        $kategoriId = $request->query('kategori_menu_id', '');
 
-        $programStudiId = trim(
-            (string) $request->query('program_studi_id', '')
-        );
+        $sql = "
+            SELECT
+                m.id,
+                m.kode_menu,
+                m.nama_menu,
+                m.barcode,
+                m.harga,
+                m.kategori_menu_id,
+                k.nama_kategori
+            FROM menu m
+            JOIN kategori_menu k
+                ON m.kategori_menu_id = k.id
+            WHERE 1 = 1
+        ";
 
-        // Query dasar
-        $sql = 'SELECT m.id, m.nim, m.nama, m.email,
-                       m.usia, m.program_studi_id,
-                       p.nama_prodi
-                FROM mahasiswa AS m
-                JOIN program_studi AS p
-                    ON p.id = m.program_studi_id';
+        $params = [];
 
-        $kondisi = [];
-        $parameter = [];
+        if ($keyword !== '') {
+            $sql .= "
+                AND (
+                    m.kode_menu LIKE :kode
+                    OR m.nama_menu LIKE :nama
+                    OR m.barcode LIKE :barcode
+                )
+            ";
 
-        // Pencarian NIM, nama, atau email
-        if ($kataKunci !== '') {
-            $kondisi[] = '(
-                m.nim LIKE :cari_nim
-                OR m.nama LIKE :cari_nama
-                OR m.email LIKE :cari_email
-            )';
+            $cari = '%' . $keyword . '%';
 
-            $parameter['cari_nim'] = "%{$kataKunci}%";
-            $parameter['cari_nama'] = "%{$kataKunci}%";
-            $parameter['cari_email'] = "%{$kataKunci}%";
+            $params['kode'] = $cari;
+            $params['nama'] = $cari;
+            $params['barcode'] = $cari;
         }
 
-        // Filter program studi
-        if ($programStudiId !== '') {
-            $kondisi[] = 'm.program_studi_id = :program_studi_id';
-
-            $parameter['program_studi_id'] = $programStudiId;
+        if ($kategoriId !== '') {
+            $sql .= " AND m.kategori_menu_id = :kategori_id";
+            $params['kategori_id'] = $kategoriId;
         }
 
-        // Menambahkan kondisi jika tersedia
-        if (!empty($kondisi)) {
-            $sql .= ' WHERE ' . implode(' AND ', $kondisi);
-        }
+        $sql .= " ORDER BY m.id DESC";
 
-        $sql .= ' ORDER BY m.nim';
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute($params);
 
-        // Menjalankan prepared statement
-        $pernyataanMahasiswa = $pdo->prepare($sql);
-        $pernyataanMahasiswa->execute($parameter);
-
-        $daftarMahasiswa = $pernyataanMahasiswa->fetchAll(
-            PDO::FETCH_ASSOC
+        $daftarMenu = $stmt->fetchAll(
+            \PDO::FETCH_ASSOC
         );
 
-        // Mengambil daftar program studi
-        $pernyataanProdi = $pdo->prepare(
-            'SELECT id, nama_prodi
-             FROM program_studi
-             ORDER BY nama_prodi'
+        $stmtKategori = $pdo->prepare(
+            "SELECT id, nama_kategori
+             FROM kategori_menu
+             ORDER BY nama_kategori"
         );
 
-        $pernyataanProdi->execute();
+        $stmtKategori->execute();
 
-        $daftarProgramStudi = $pernyataanProdi->fetchAll(
-            PDO::FETCH_ASSOC
+        $daftarKategori = $stmtKategori->fetchAll(
+            \PDO::FETCH_ASSOC
         );
 
-        return view('mahasiswa', compact(
-            'daftarMahasiswa',
-            'daftarProgramStudi',
-            'kataKunci',
-            'programStudiId'
-        ));
+return view('menu.index', compact(
+    'daftarMenu',
+    'daftarKategori',
+    'keyword',
+    'kategoriId'
+));
 
-    } catch (\Throwable $error) {
-        report($error);
+    } catch (\Throwable $e) {
+        report($e);
 
         return response(
-            'Data tidak dapat dibaca. Periksa koneksi dan query.',
+            'Data menu tidak dapat ditampilkan. Silakan periksa koneksi database.',
             500
         );
     }
-})->name('mahasiswa.index');
+});
 
-Route::post('/mahasiswa', function (Request $request) {
-    $data = $request->validate([
-        'nim' => ['required', 'string', 'max:20'],
-        'nama' => ['required', 'string', 'max:100'],
-        'email' => ['required', 'email', 'max:100'],
-        'usia' => ['required', 'integer', 'min:15', 'max:100'],
-        'program_studi_id' => [
-            'required',
-            'integer',
-            'exists:program_studi,id'
+// CREATE: Menambahkan menu baru.
+Route::post('/menu', function (Request $request) {
+    $input = [
+        'kode_menu' => strip_tags(trim($request->input('kode_menu', ''))),
+        'nama_menu' => strip_tags(trim($request->input('nama_menu', ''))),
+        'barcode' => strip_tags(trim($request->input('barcode', ''))),
+        'harga' => trim($request->input('harga', '')),
+        'kategori_menu_id' => trim($request->input('kategori_menu_id', '')),
+    ];
+
+    $validator = Validator::make($input, [
+        'kode_menu' => [
+            'required', 'string', 'size:10',
+            'regex:/^[A-Za-z0-9]+$/'
         ],
+        'nama_menu' => 'required|string|min:3|max:100',
+        'barcode' => 'required|string|min:5|max:30',
+        'harga' => 'required|integer|min:1000|max:100000',
+        'kategori_menu_id' => 'required|integer|min:1',
     ], [
-        'nim.required' => 'NIM wajib diisi.',
-        'nama.required' => 'Nama wajib diisi.',
-        'email.required' => 'Email wajib diisi.',
-        'email.email' => 'Format email tidak valid.',
-        'usia.required' => 'Usia wajib diisi.',
-        'usia.integer' => 'Usia harus berupa angka.',
-        'program_studi_id.required' => 'Program studi wajib dipilih.',
-        'program_studi_id.exists' => 'Program studi tidak ditemukan.',
+        'kode_menu.required' => 'Kode menu wajib diisi.',
+        'kode_menu.size' => 'Kode menu harus tepat 10 karakter.',
+        'kode_menu.regex' => 'Kode menu hanya boleh berisi huruf dan angka.',
+        'nama_menu.required' => 'Nama menu wajib diisi.',
+        'nama_menu.min' => 'Nama menu minimal 3 karakter.',
+        'barcode.required' => 'Barcode wajib diisi.',
+        'barcode.min' => 'Barcode minimal 5 karakter.',
+        'harga.required' => 'Harga wajib diisi.',
+        'harga.integer' => 'Harga harus berupa bilangan bulat.',
+        'harga.min' => 'Harga minimal Rp1.000.',
+        'harga.max' => 'Harga maksimal Rp100.000.',
+        'kategori_menu_id.required' => 'Kategori wajib dipilih.',
     ]);
 
-    try {
-        $pdo = DB::connection()->getPdo();
+    if ($validator->fails()) {
+        return redirect('/menu')
+            ->withErrors($validator)
+            ->withInput();
+    }
 
+    try {
+        $pdo = app('db')->connection()->getPdo();
+
+        // Memeriksa apakah kategori tersedia.
+        $cekKategori = $pdo->prepare(
+            "SELECT COUNT(*) FROM kategori_menu WHERE id = :id"
+        );
+
+        $cekKategori->execute([
+            'id' => $input['kategori_menu_id']
+        ]);
+
+        if ($cekKategori->fetchColumn() == 0) {
+            return redirect('/menu')
+                ->withErrors([
+                    'kategori_menu_id' => 'Kategori tidak tersedia.'
+                ])
+                ->withInput();
+        }
+
+        // Memeriksa kode menu dan barcode yang duplikat.
         $cekDuplikat = $pdo->prepare(
-            'SELECT COUNT(*)
-             FROM mahasiswa
-             WHERE nim = :nim OR email = :email'
+            "SELECT kode_menu, barcode
+             FROM menu
+             WHERE kode_menu = :kode OR barcode = :barcode"
         );
 
         $cekDuplikat->execute([
-            'nim' => $data['nim'],
-            'email' => $data['email'],
+            'kode' => $input['kode_menu'],
+            'barcode' => $input['barcode']
         ]);
 
-        if ((int) $cekDuplikat->fetchColumn() > 0) {
-            return back()
-                ->withInput()
-                ->with('gagal', 'NIM atau email sudah digunakan.');
+        $duplikat = $cekDuplikat->fetchAll(\PDO::FETCH_ASSOC);
+
+        foreach ($duplikat as $data) {
+            if ($data['kode_menu'] === $input['kode_menu']) {
+                return redirect('/menu')
+                    ->withErrors([
+                        'kode_menu' => 'Kode menu sudah digunakan.'
+                    ])
+                    ->withInput();
+            }
+
+            if ($data['barcode'] === $input['barcode']) {
+                return redirect('/menu')
+                    ->withErrors([
+                        'barcode' => 'Barcode sudah digunakan.'
+                    ])
+                    ->withInput();
+            }
         }
 
-        $simpan = $pdo->prepare(
-            'INSERT INTO mahasiswa
-                (nim, nama, email, usia, program_studi_id)
-             VALUES
-                (:nim, :nama, :email, :usia, :program_studi_id)'
+        // Menyimpan menu menggunakan prepared statement.
+        $stmt = $pdo->prepare(
+            "INSERT INTO menu
+            (kode_menu, nama_menu, barcode, harga,
+             kategori_menu_id, created_at, updated_at)
+            VALUES
+            (:kode, :nama, :barcode, :harga,
+             :kategori, NOW(), NOW())"
         );
 
-        $simpan->execute([
-            'nim' => $data['nim'],
-            'nama' => $data['nama'],
-            'email' => $data['email'],
-            'usia' => $data['usia'],
-            'program_studi_id' => $data['program_studi_id'],
+        $stmt->execute([
+            'kode' => $input['kode_menu'],
+            'nama' => $input['nama_menu'],
+            'barcode' => $input['barcode'],
+            'harga' => $input['harga'],
+            'kategori' => $input['kategori_menu_id']
         ]);
 
-        return redirect()
-            ->route('mahasiswa.index')
-            ->with('berhasil', 'Data mahasiswa berhasil ditambahkan.');
-    } catch (\Throwable $error) {
-        report($error);
+        return redirect('/menu')
+            ->with('berhasil', 'Menu berhasil ditambahkan.');
 
-        return back()
-            ->withInput()
-            ->with('gagal', 'Data gagal disimpan. Periksa koneksi dan data.');
+    } catch (\Throwable $e) {
+        report($e);
+
+        return redirect('/menu')
+            ->with('gagal', 'Menu gagal ditambahkan. Periksa data dan koneksi database.')
+            ->withInput();
     }
-})->name('mahasiswa.store');
+});
 
-Route::get('/mahasiswa/{id}/edit', function (int $id) {
+// FORM EDIT: Menampilkan data yang akan diubah.
+Route::get('/menu/{id}/edit', function ($id) {
     try {
-        $pdo = DB::connection()->getPdo();
-        $ambil = $pdo->prepare(
-            'SELECT id, nim, nama, email, usia, program_studi_id
-             FROM mahasiswa WHERE id = :id'
+        $pdo = app('db')->connection()->getPdo();
+
+        $stmt = $pdo->prepare(
+            "SELECT * FROM menu WHERE id = :id"
         );
-        $ambil->execute(['id' => $id]);
-        $mahasiswa = $ambil->fetch(PDO::FETCH_ASSOC);
- 
-        if (!$mahasiswa) {
-            return redirect()->route('mahasiswa.index')
-                ->with('gagal', 'Data mahasiswa tidak ditemukan.');
+
+        $stmt->execute(['id' => $id]);
+
+        $menu = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+        if (!$menu) {
+            return redirect('/menu')
+                ->with('gagal', 'Data menu tidak ditemukan.');
         }
- 
-        $prodi = $pdo->prepare(
-            'SELECT id, nama_prodi FROM program_studi ORDER BY nama_prodi'
+
+        $stmtKategori = $pdo->prepare(
+            "SELECT id, nama_kategori
+             FROM kategori_menu
+             ORDER BY nama_kategori"
         );
-        $prodi->execute();
-        $daftarProgramStudi = $prodi->fetchAll(PDO::FETCH_ASSOC);
- 
-        return view('mahasiswa-edit', compact('mahasiswa', 'daftarProgramStudi'));
-    } catch (Throwable $error) {
-        report($error);
-        return redirect()->route('mahasiswa.index')
-            ->with('gagal', 'Data gagal dibuka untuk diubah.');
+
+        $stmtKategori->execute();
+
+        $daftarKategori = $stmtKategori->fetchAll(
+            \PDO::FETCH_ASSOC
+        );
+
+        return view('menu.edit', compact(
+            'menu',
+            'daftarKategori'
+        ));
+
+    } catch (\Throwable $e) {
+        report($e);
+
+        return redirect('/menu')
+            ->with('gagal', 'Form edit tidak dapat dibuka.');
     }
-})->name('mahasiswa.edit');
- 
-Route::put('/mahasiswa/{id}', function (Request $request, int $id) {
-    $data = $request->validate([
-        'nim' => ['required', 'string', 'max:20'],
-        'nama' => ['required', 'string', 'max:100'],
-        'email' => ['required', 'email', 'max:100'],
-        'usia' => ['required', 'integer', 'min:15', 'max:100'],
-        'program_studi_id' => ['required', 'integer', 'exists:program_studi,id'],
+});
+
+// UPDATE: Memperbarui data menu.
+Route::put('/menu/{id}', function (Request $request, $id) {
+    $input = [
+        'kode_menu' => strip_tags(trim($request->input('kode_menu', ''))),
+        'nama_menu' => strip_tags(trim($request->input('nama_menu', ''))),
+        'barcode' => strip_tags(trim($request->input('barcode', ''))),
+        'harga' => trim($request->input('harga', '')),
+        'kategori_menu_id' => trim($request->input('kategori_menu_id', '')),
+    ];
+
+    $validator = Validator::make($input, [
+        'kode_menu' => [
+            'required', 'string', 'size:10',
+            'regex:/^[A-Za-z0-9]+$/'
+        ],
+        'nama_menu' => 'required|string|min:3|max:100',
+        'barcode' => 'required|string|min:5|max:30',
+        'harga' => 'required|integer|min:1000|max:100000',
+        'kategori_menu_id' => 'required|integer|min:1',
     ]);
- 
+
+    if ($validator->fails()) {
+        return redirect('/menu/' . $id . '/edit')
+            ->withErrors($validator)
+            ->withInput();
+    }
+
     try {
-        $pdo = DB::connection()->getPdo();
-        $cek = $pdo->prepare(
-            'SELECT COUNT(*) FROM mahasiswa
-             WHERE (nim = :nim OR email = :email) AND id <> :id'
+        $pdo = app('db')->connection()->getPdo();
+
+        $cekData = $pdo->prepare(
+            "SELECT id FROM menu WHERE id = :id"
         );
-        $cek->execute([
-            'nim' => $data['nim'], 'email' => $data['email'], 'id' => $id
-        ]);
- 
-        if ((int) $cek->fetchColumn() > 0) {
-            return back()->withInput()
-                ->with('gagal', 'NIM atau email sudah digunakan mahasiswa lain.');
+
+        $cekData->execute(['id' => $id]);
+
+        if (!$cekData->fetch()) {
+            return redirect('/menu')
+                ->with('gagal', 'Data menu tidak ditemukan.');
         }
- 
-        $ubah = $pdo->prepare(
-            'UPDATE mahasiswa
-             SET nim = :nim, nama = :nama, email = :email,
-                 usia = :usia, program_studi_id = :program_studi_id
-             WHERE id = :id'
+
+        // Memeriksa kategori.
+        $cekKategori = $pdo->prepare(
+            "SELECT COUNT(*) FROM kategori_menu WHERE id = :id"
         );
-        $ubah->execute([
-            'nim' => $data['nim'],
-            'nama' => strip_tags(trim($data['nama'])),
-            'email' => trim($data['email']),
-            'usia' => $data['usia'],
-            'program_studi_id' => $data['program_studi_id'],
+
+        $cekKategori->execute([
+            'id' => $input['kategori_menu_id']
+        ]);
+
+        if ($cekKategori->fetchColumn() == 0) {
+            return redirect('/menu/' . $id . '/edit')
+                ->withErrors([
+                    'kategori_menu_id' => 'Kategori tidak tersedia.'
+                ])
+                ->withInput();
+        }
+
+        // Memeriksa duplikat selain data yang sedang diedit.
+        $cekDuplikat = $pdo->prepare(
+            "SELECT kode_menu, barcode
+             FROM menu
+             WHERE (kode_menu = :kode OR barcode = :barcode)
+             AND id <> :id"
+        );
+
+        $cekDuplikat->execute([
+            'kode' => $input['kode_menu'],
+            'barcode' => $input['barcode'],
             'id' => $id
         ]);
- 
-        return redirect()->route('mahasiswa.index')
-            ->with('berhasil', 'Data mahasiswa berhasil diperbarui.');
-    } catch (Throwable $error) {
-        report($error);
-        return back()->withInput()
-            ->with('gagal', 'Data gagal diperbarui. Periksa koneksi dan data.');
-    }
-})->name('mahasiswa.update');
 
-Route::delete('/mahasiswa/{id}', function (int $id) {
-    try {
-        $pdo = DB::connection()->getPdo();
-        $hapus = $pdo->prepare(
-            'DELETE FROM mahasiswa WHERE id = :id'
-        );
-        $hapus->execute(['id' => $id]);
- 
-        if ($hapus->rowCount() === 0) {
-            return redirect()->route('mahasiswa.index')
-                ->with('gagal', 'Data mahasiswa tidak ditemukan.');
+        $duplikat = $cekDuplikat->fetchAll(\PDO::FETCH_ASSOC);
+
+        foreach ($duplikat as $data) {
+            if ($data['kode_menu'] === $input['kode_menu']) {
+                return redirect('/menu/' . $id . '/edit')
+                    ->withErrors([
+                        'kode_menu' => 'Kode menu telah digunakan data lain.'
+                    ])
+                    ->withInput();
+            }
+
+            if ($data['barcode'] === $input['barcode']) {
+                return redirect('/menu/' . $id . '/edit')
+                    ->withErrors([
+                        'barcode' => 'Barcode telah digunakan data lain.'
+                    ])
+                    ->withInput();
+            }
         }
- 
-        return redirect()->route('mahasiswa.index')
-            ->with('berhasil', 'Data mahasiswa berhasil dihapus.');
-    } catch (Throwable $error) {
-        report($error);
-        return redirect()->route('mahasiswa.index')
-            ->with('gagal', 'Data gagal dihapus. Periksa relasi atau koneksi.');
-    }
-})->name('mahasiswa.destroy');
 
+        $stmt = $pdo->prepare(
+            "UPDATE menu SET
+                kode_menu = :kode,
+                nama_menu = :nama,
+                barcode = :barcode,
+                harga = :harga,
+                kategori_menu_id = :kategori,
+                updated_at = NOW()
+             WHERE id = :id"
+        );
+
+        $stmt->execute([
+            'kode' => $input['kode_menu'],
+            'nama' => $input['nama_menu'],
+            'barcode' => $input['barcode'],
+            'harga' => $input['harga'],
+            'kategori' => $input['kategori_menu_id'],
+            'id' => $id
+        ]);
+
+        return redirect('/menu')
+            ->with('berhasil', 'Data menu berhasil diperbarui.');
+
+    } catch (\Throwable $e) {
+        report($e);
+
+        return redirect('/menu/' . $id . '/edit')
+            ->with('gagal', 'Data menu gagal diperbarui.')
+            ->withInput();
+    }
+});
+
+// DELETE: Menghapus data menu.
+Route::delete('/menu/{id}', function ($id) {
+    try {
+        $pdo = app('db')->connection()->getPdo();
+
+        $stmt = $pdo->prepare(
+            "DELETE FROM menu WHERE id = :id"
+        );
+
+        $stmt->execute(['id' => $id]);
+
+        if ($stmt->rowCount() > 0) {
+            return redirect('/menu')
+                ->with('berhasil', 'Menu berhasil dihapus.');
+        }
+
+        return redirect('/menu')
+            ->with('gagal', 'Data menu tidak ditemukan.');
+
+    } catch (\Throwable $e) {
+        report($e);
+
+        return redirect('/menu')
+            ->with('gagal', 'Menu gagal dihapus.');
+    }
+});

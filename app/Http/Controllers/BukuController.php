@@ -11,15 +11,42 @@ use Illuminate\Validation\Rule;
 
 class BukuController extends Controller
 {
-    public function index(): View
+    // Menampilkan daftar buku, pencarian, dan filter kategori
+    public function index(Request $request): View
     {
+        $filter = $request->validate([
+            'cari' => ['nullable', 'string', 'max:100'],
+            'kategori_id' => [
+                'nullable',
+                'integer',
+                'exists:kategoris,id'
+            ],
+        ]);
+
+        $cari = trim((string) ($filter['cari'] ?? ''));
+        $kategoriId = $filter['kategori_id'] ?? null;
+
+        $kategoris = Kategori::orderBy('nama')->get();
+
         $bukus = Buku::with('kategori')
+            ->when($cari !== '', function ($query) use ($cari) {
+                $query->where('judul', 'like', '%' . $cari . '%');
+            })
+            ->when($kategoriId, function ($query, $id) {
+                $query->where('kategori_id', $id);
+            })
             ->orderBy('kode')
             ->get();
 
-        return view('buku.index', compact('bukus'));
+        return view('buku.index', compact(
+            'bukus',
+            'kategoris',
+            'cari',
+            'kategoriId'
+        ));
     }
 
+    // Menampilkan form tambah buku
     public function create(): View
     {
         $buku = new Buku();
@@ -28,6 +55,7 @@ class BukuController extends Controller
         return view('buku.form', compact('buku', 'kategoris'));
     }
 
+    // Menyimpan buku baru
     public function store(Request $request): RedirectResponse
     {
         $validated = $request->validate([
@@ -42,6 +70,7 @@ class BukuController extends Controller
             ->with('status', 'Data buku berhasil ditambahkan.');
     }
 
+    // Menampilkan form edit buku
     public function edit(Buku $buku): View
     {
         $kategoris = Kategori::orderBy('nama')->get();
@@ -49,6 +78,7 @@ class BukuController extends Controller
         return view('buku.form', compact('buku', 'kategoris'));
     }
 
+    // Memperbarui data buku
     public function update(Request $request, Buku $buku): RedirectResponse
     {
         $validated = $request->validate([
@@ -68,6 +98,7 @@ class BukuController extends Controller
             ->with('status', 'Data buku berhasil diperbarui.');
     }
 
+    // Menghapus data buku
     public function destroy(Buku $buku): RedirectResponse
     {
         $buku->delete();
